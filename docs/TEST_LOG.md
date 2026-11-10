@@ -487,3 +487,18 @@
 - Claude Code向け要件に、LTページのみGPS点が0件でも既存の京王線ルート参照点からOSM地図の表示範囲を決めるよう追加した。未測位中は現在位置・実測軌跡を作らず、GPS未測位を明示する。既存8駅点を直線で結ぶ場合は路線の参考概略と明記し、正確な線路形状として扱わない。
 - 一般の移動モニターはGPS未測位時に無関係な場所へ地図を移動しない。`docs/lt/keio-mttakao3-current-position-theme-prompt.md`、`docs/lt/web-dashboard-requirements.md` を更新した。
 - 今回は仕様/指示/ログのみ。アプリコードとBLE受信処理は変更していない。ブラウザでの確認は未実施。
+
+### Docker Composeのサービス名と起動例をREADMEに明記（2026-11-10、Codex）
+
+- `compose.yaml` のサービス名 `android` と、`kotlin` は未定義であることをルートREADMEと `android-app/README.md` に明記した。
+- `docker compose run --rm android` による一時起動、`docker compose up -d android` と `docker compose exec android bash` による常駐起動、`docker compose config --services` によるサービス名確認を追記した。
+- ドキュメントのみの変更。`git diff --check` を実施。
+
+### IoTLT実測CSVの公開プレビュー `#iotlt-log`（2026-11-10、Codex）
+
+- ユーザー確認: 2026-10-31 11:00新宿発〜11:45高尾山口着のIoTLTイベント乗車は公知の情報として公開してよい。CSVにも氏名、メール、電話、IMEI/IMSI等の直接識別項目は見つからなかった。実測GPS座標・時刻・携帯網セル情報を含むファイルを、ユーザーの明示した公開意図でプレビュー対象にした。
+- 元ファイルを `web/csv-visualizer/data/iotlt-log-20261031.csv` として配置。内容は実測のまま保持し、ローカルの元CSVは変更しない。ファイルは約9.7 MiB、94,106行。
+- `/#iotlt-log` と `/keio-mttakao3/#iotlt-log` で同一サイト上のCSVを取得して既存CSV表示へ読み込み、ヘッダー通知で「IoTLTイベント実測データ」と示すようにした。ページ遷移中に遅れて到着したfetchが別モードを上書きしないようガードを追加。
+- CSPは `connect-src 'self'` に限定し、CSVの同一サイト取得のみ許可。GitHub Actionsは `data/iotlt-log-20261031.csv` だけを明示許可し、他のCSV・logcat・zipは拒否する。両READMEに公開内容、URL、通信、ファイルの扱いを記載した。
+- CSVの計測区間はJST 11:17:13〜11:48:02（約31分）。11:00〜11:45の時刻表全体ではなく、実測データの区間として表示する。
+- **未確認:** ブラウザでの自動読み込みとPages Actions/公開結果。今回はテストを実行していない。ローカル変更は未コミット・未公開。

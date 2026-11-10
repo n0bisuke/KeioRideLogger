@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<!-- Scripts only from this site; images only from this site and OpenStreetMap tiles; no fetch/XHR/WebSocket. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: https://tile.openstreetmap.org; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<!-- Scripts/images are restricted to this site and OSM. Fetch is same-origin only for the explicit IoTLT log preview. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: https://tile.openstreetmap.org; connect-src 'self'; form-action 'none'; base-uri 'none'">
 <!-- OSM's tile policy expects a Referer; send only the origin. -->
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <title>Mt.TAKAO 3号｜ネットワーク観測</title>

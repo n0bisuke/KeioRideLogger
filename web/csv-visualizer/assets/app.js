@@ -1,6 +1,7 @@
 // Keio Ride Logger dashboard UI shared by the movement monitor (/) and the Mt.TAKAO 3 LT page.
 // Pages differ only by the config passed to KRLApp.start(). Data (CSV or BLE) stays in memory:
-// nothing is uploaded, stored, or logged. Only OpenStreetMap tiles are fetched, when the map is on.
+// User-selected data stays in memory. #iotlt-log fetches one public same-origin fixture; OSM tiles
+// are fetched only while the background map is enabled.
 "use strict";
 
 const KRLApp = (() => {
@@ -18,6 +19,8 @@ const KRLApp = (() => {
     view: "none",                // "none" | "csv" | "ble"
     demo: false,
     debug: false,
+    iotltLog: false,
+    iotltLogLoading: false,
     range: [0, 1],               // CSV window (fractions)
     liveWindowMs: 10 * 60 * 1000,
     selectedT: null,
@@ -1694,7 +1697,7 @@ const KRLApp = (() => {
     const s = K.buildCsvSession(KRL_DEMO_DATA.createCsv({ debug: isDebug, scenario: cfg.debugScenario ?? null }));
     if (s.error) { message([["bad", `デモデータを作れませんでした: ${s.error}`]]); return; }
     pause();
-    st.csv = s; st.demo = true; st.debug = isDebug; st.range = [0, 1]; st.csvT = s.t0 + 2000;
+    st.csv = s; st.demo = true; st.debug = isDebug; st.iotltLog = false; st.range = [0, 1]; st.csvT = s.t0 + 2000;
     $("rangeStart").value = 0; $("rangeEnd").value = 1000;
     if (st.view === "csv") st.view = "none";
     message([["", `${st.debug ? (cfg.debugScenario === "tunnel" ? "DEBUG（調布付近を通過する架空シナリオ）" : "DEBUG") : "デモ"}データを表示中:${s.rows.toLocaleString()} 行（架空の位置・ネットワーク情報です）。CSV ファイルは読み込んでいません。`]]);
@@ -1702,10 +1705,7 @@ const KRLApp = (() => {
     const hash = st.debug ? "#debug" : "#demo";
     if (location.hash !== hash) history.replaceState(null, "", `${location.pathname}${location.search}${hash}`);
   }
-  async function readFile(file) {
-    if (!file) return;
-    let text;
-    try { text = await readText(file); } catch { message([["bad", "ファイルを読み込めませんでした。"]]); return; }
+  function loadCsvText(text, source = "file") {
     const s = K.buildCsvSession(text);
     if (s.error) {
       const extra = [];
@@ -1714,9 +1714,9 @@ const KRLApp = (() => {
       message([["bad", s.error], ...extra]);
       return;
     }
-    st.csv = s; st.demo = false; st.debug = false; st.range = [0, 1]; $("rangeStart").value = 0; $("rangeEnd").value = 1000;
-    if (["#demo", "#debug"].includes(location.hash)) history.replaceState(null, "", `${location.pathname}${location.search}`);
-    const msgs = [["", `CSV を読み込みました: ${s.rows.toLocaleString()} 行。`]];
+    st.csv = s; st.demo = false; st.debug = false; st.iotltLog = source === "iotlt-log"; st.range = [0, 1]; $("rangeStart").value = 0; $("rangeEnd").value = 1000;
+    if (source !== "iotlt-log" && ["#demo", "#debug", "#iotlt-log"].includes(location.hash)) history.replaceState(null, "", `${location.pathname}${location.search}`);
+    const msgs = [["", source === "iotlt-log" ? `IoTLTイベント実測データを読み込みました: ${s.rows.toLocaleString()} 行。` : `CSV を読み込みました: ${s.rows.toLocaleString()} 行。`]];
     if (s.brokenRows) msgs.push(["warn", `列数の合わない行・壊れた行を ${s.brokenRows} 行読み飛ばしました。`]);
     if (s.badTimeRows) msgs.push(["warn", `時刻が読めない行を ${s.badTimeRows} 行読み飛ばしました（推測で配置しません）。`]);
     if (!s.gps.length) msgs.push(["warn", "GPS の測位データがありません。地図と速度は表示できません。"]);
@@ -1727,6 +1727,32 @@ const KRLApp = (() => {
     st.csvT = null;              // a new CSV starts at the beginning of its range
     if (st.view === "csv") st.view = "none";
     setView("csv");
+  }
+  async function readFile(file) {
+    if (!file) return;
+    let text;
+    try { text = await readText(file); } catch { message([["bad", "ファイルを読み込めませんでした。"]]); return; }
+    loadCsvText(text, "file");
+  }
+  async function loadIotltLog() {
+    if (st.iotltLog || st.iotltLogLoading) return;
+    st.iotltLogLoading = true;
+    message([["", "IoTLTイベントの実測CSVを読み込んでいます…"]]);
+    try {
+      const url = new URL(`${cfg.assetBase}data/iotlt-log-20261031.csv`, document.baseURI);
+      const response = await fetch(url, { credentials: "omit" });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const text = await response.text();
+      if (location.hash !== "#iotlt-log") return;
+      loadCsvText(text, "iotlt-log");
+    } catch (_) {
+      if (location.hash === "#iotlt-log") {
+        st.iotltLog = false;
+        message([["bad", "IoTLT実測CSVを読み込めませんでした。公開ページから開いているか、通信状態を確認してください。"]]);
+      }
+    } finally {
+      st.iotltLogLoading = false;
+    }
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -1790,8 +1816,10 @@ const KRLApp = (() => {
   // Wiring
   function wire() {
     if (location.hash === "#demo" || location.hash === "#debug") loadDemoData(location.hash.slice(1));
+    if (location.hash === "#iotlt-log") loadIotltLog();
     window.addEventListener("hashchange", () => {
       if (location.hash === "#demo" || location.hash === "#debug") loadDemoData(location.hash.slice(1));
+      if (location.hash === "#iotlt-log") loadIotltLog();
     });
     $("overviewMode").addEventListener("click", () => setDashboardMode(true));
     // Theme switch redraws in place: same data, cursor, range and layout; no reload.
@@ -1952,7 +1980,7 @@ const KRLApp = (() => {
     if (window.ResizeObserver) new ResizeObserver(updateDashboardHeight).observe($("topHeader"));
     $("clock").textContent = `${K.jstClock(Date.now())} JST`;
     bleUi(bleSupported() ? "未接続" : st.ble.state);
-    if (location.hash !== "#demo" && location.hash !== "#debug") {
+    if (!["#demo", "#debug", "#iotlt-log"].includes(location.hash)) {
       message([["", "CSV を開くか、URL に #debug を付けると架空データで画面を確認できます。BLE ライブは Android アプリで共有をオンにして接続してください。"]]);
     }
     render();

@@ -18,10 +18,23 @@
 
 Android CLI、SDK、Gradle、Claude Codeはリポジトリ既存のDocker環境内で使用します。SDK・GradleキャッシュをMacホストへbind mountしないでください。`compose.yaml`はリポジトリを`/workspace`へ共有し、作業ディレクトリを`/workspace/android-app`にします。ビルドキャッシュと出力はDocker named volumeです。
 
+Composeのサービス名は`android`です。`docker compose run` / `exec` に`kotlin`を指定すると「no such service」になります。サービス名は`docker compose config --services`で確認できます。
+
 初回、またはDockerfileを変更した場合はリポジトリルートでイメージをビルドします。
 
 ```sh
 docker build --platform linux/amd64 -t android-kotlin:latest .
+```
+
+一時コンテナでシェルを開く場合は、リポジトリルートで実行します。シェル終了時にコンテナは削除されます。
+
+```sh
+docker compose run --rm android
+```
+
+コンテナを起動したままにして後から入る場合:
+
+```sh
 docker compose up -d
 docker compose exec android bash
 ```

@@ -1,6 +1,6 @@
 # Publishes the local CSV viewer (web/csv-visualizer/) to GitHub Pages.
-# Only that directory is uploaded: no measurement data, logs or app sources are published.
-# The page parses CSVs in the visitor's browser; CSP allows only OpenStreetMap tile images.
+# Only the viewer and its one explicitly approved public IoTLT CSV are uploaded.
+# Other measurement data, logs and app sources are excluded; pages fetch only this site's fixture.
 name: Deploy CSV viewer to GitHub Pages
 
 on:
@@ -31,11 +31,21 @@ jobs:
     steps:
       - uses: actions/checkout@v5.1.0
 
-      - name: Refuse to publish data files
+      - name: Refuse unapproved data files
         run: |
-          if find web/csv-visualizer -type f \( -iname '*.csv' -o -iname '*.logcat' -o -iname '*.zip' \) | grep -q .; then
-            echo "::error::web/csv-visualizer contains data files; remove them before publishing."
-            find web/csv-visualizer -type f \( -iname '*.csv' -o -iname '*.logcat' -o -iname '*.zip' \)
+          approved='web/csv-visualizer/data/iotlt-log-20261031.csv'
+          if [ ! -s "$approved" ]; then
+            echo "::error::The approved IoTLT preview CSV is missing."
+            exit 1
+          fi
+          if find web/csv-visualizer -type f \( -iname '*.logcat' -o -iname '*.zip' \) | grep -q .; then
+            echo "::error::web/csv-visualizer contains disallowed diagnostic archives."
+            find web/csv-visualizer -type f \( -iname '*.logcat' -o -iname '*.zip' \)
+            exit 1
+          fi
+          if find web/csv-visualizer -type f -iname '*.csv' ! -path "$approved" | grep -q .; then
+            echo "::error::web/csv-visualizer contains a CSV that is not explicitly approved for publication."
+            find web/csv-visualizer -type f -iname '*.csv' ! -path "$approved"
             exit 1
           fi
 

@@ -21,7 +21,7 @@
 
 Android CLI、SDK、Gradle、Claude Code は Docker/OrbStack 内で使用します。Android SDK・Gradle のビルドキャッシュを Mac ホストへ bind mount しないでください。プロジェクトソースを共有する既存の bind mount は維持し、キャッシュはコンテナ内または Docker volume に置きます。
 
-リポジトリには既存の `Dockerfile` と `compose.yaml` を使ってください。サービス名、作業ディレクトリ、SDK の配置は構成に依存するため、以下の `android` は実際の Compose サービス名に読み替えます。コンテナ内でプロジェクトは `/workspace/android-app` にある想定です。
+リポジトリには既存の `Dockerfile` と `compose.yaml` を使ってください。現在のComposeサービス名は **`android`** です。`docker compose run` や `docker compose exec` では `android` を指定してください（`kotlin` というサービスはありません）。サービス名は `docker compose config --services` で確認できます。コンテナ内でプロジェクトは `/workspace/android-app` にあります。
 
 現在の `compose.yaml` は `image: android-kotlin:latest` を参照し、`build:` を持たないため、初回（または `Dockerfile` 変更時）はイメージを先にビルドします。
 
@@ -30,9 +30,18 @@ Android CLI、SDK、Gradle、Claude Code は Docker/OrbStack 内で使用しま�
 docker build --platform linux/amd64 -t android-kotlin:latest .
 ```
 
+コンテナを一度だけ起動してシェルを使う場合:
+
 ```sh
 # リポジトリルート（Mac）
-docker compose up -d
+docker compose run --rm android
+```
+
+終了すると一時コンテナは削除されます。起動したままにして後から入りたい場合は、次の方法を使います。
+
+```sh
+# リポジトリルート（Mac）
+docker compose up -d android
 docker compose exec android bash
 ```
 
@@ -122,7 +131,7 @@ adb install -r android-app/dist/app-debug.apk
 
 ### CSV ビューア
 
-GitHub Pages（https://n0bisuke.github.io/KeioRideLogger/）でも開けます。`web/csv-visualizer/index.html` をブラウザで開いて CSV を選ぶと、OpenStreetMap上のGPS軌跡、速度と在圏セル RSRP の時系列グラフ、セル変更の時系列を表示します。軌跡・グラフ・セルイベントの表は選択した時刻で連動し、時間帯で絞り込めます。CSVはブラウザ内で解析してアップロードしません。背景地図を表示すると地図提供元へIPアドレスと表示範囲のタイル座標が送信されます。使い方・対応形式・通信内容は [`web/csv-visualizer/README.md`](web/csv-visualizer/README.md) を参照してください。
+GitHub Pages（https://n0bisuke.github.io/KeioRideLogger/）でも開けます。`web/csv-visualizer/index.html` をブラウザで開いて CSV を選ぶと、OpenStreetMap上のGPS軌跡、速度と在圏セル RSRP の時系列グラフ、セル変更の時系列を表示します。IoTLTイベントでの京王ライナー実測ログは `/#iotlt-log` または `/keio-mttakao3/#iotlt-log` で直接プレビューできます。手動選択したCSVはブラウザ内で解析してアップロードしません。背景地図を表示すると地図提供元へIPアドレスと表示範囲のタイル座標が送信されます。使い方・対応形式・通信内容は [`web/csv-visualizer/README.md`](web/csv-visualizer/README.md) を参照してください。
 
 `tools/track-viewer.html` は、軌跡だけを表示する以前の簡易版です。
 
