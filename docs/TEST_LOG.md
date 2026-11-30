@@ -502,3 +502,15 @@
 - CSPは `connect-src 'self'` に限定し、CSVの同一サイト取得のみ許可。GitHub Actionsは `data/iotlt-log-20261031.csv` だけを明示許可し、他のCSV・logcat・zipは拒否する。両READMEに公開内容、URL、通信、ファイルの扱いを記載した。
 - CSVの計測区間はJST 11:17:13〜11:48:02（約31分）。11:00〜11:45の時刻表全体ではなく、実測データの区間として表示する。
 - **未確認:** ブラウザでの自動読み込みとPages Actions/公開結果。今回はテストを実行していない。ローカル変更は未コミット・未公開。
+
+
+### バックグラウンド計測（オプトインFGS）（2026-11-30、Claude Code）
+
+- ユーザー指示で仕様変更: アプリ内の「バックグラウンド計測」スイッチをONにすると、位置情報タイプのフォアグラウンドサービス（`RecordingService`）と継続通知で画面消灯・ホーム遷移後も計測を続ける。スイッチOFF時は従来の画面表示中のみ（onStopで停止）を維持。FGSはスイッチ以外の契機で起動しない。
+- 新旧クラス整理: `RecorderViewModel` の計測ロジックをプロセススコープの `RecordingEngine` に移行し、`KeioApplication` が `by lazy` で保持。通知は5秒ごとに経過時間・イベント数・GPS状態を更新し、「停止」アクション付き（IMPORTANCE_LOW、無音）。
+- 初回実装でアプリ起動即クラッシュ（Application コンストラクタ内で `getFilesDir()` NPE、2回）。`by lazy` 化で解消し、実機再インストールで起動・pid生存を確認。
+- 審査観点の修正: API 26〜28 で3引数 `startForeground` が存在しない問題をSDKバージョン分岐で解消。プロセス強制終了後の STICKY 再起動時にセッションが存在しないまま通知を再表示する問題は `stopSelf()` で対処。
+- 単体テスト: `:app:testDebugUnitTest` 全件成功（10クラス）。`assembleDebug` 成功、`dist/app-debug.apk` 更新。
+- 実機（OPPO CPH2309 / Android 12 / API 31）: ユーザーが権限付与・スイッチON・計測開始を操作し「うまくいけた感じがする」と報告。GPS高度含め取得動作を確認済みと回答。
+- **未確認:** 画面消灯中のCSV行数継続（adb サーバ停止のため未実施）。POST_NOTIFICATIONS 拒否時のFGS動作、Android 14+ での FGS type location while-in-use 制約、ColorOS 省電力によるプロセス停止の実挙動。検証にはMac側 `adb devices` の再実行が必要。
+- 変更は未コミット。仕様更新は AGENTS.md 2件と README 2件（いずれもオプトイン方式の記述に変更）。

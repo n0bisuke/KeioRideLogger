@@ -8,7 +8,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.activity.viewModels
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -18,12 +17,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
 import com.example.helloandroid.recording.BleShareController
-import com.example.helloandroid.recording.RecorderViewModel
+import com.example.helloandroid.recording.RecordingEngine
 import com.example.helloandroid.ui.main.MainScreen
 import com.example.helloandroid.ui.theme.HelloAndroidTheme
 
 class MainActivity : ComponentActivity() {
-  private val recorder: RecorderViewModel by viewModels()
+  // App-scoped engine: sessions survive teardown while background recording runs.
+  private val recorder: RecordingEngine
+    get() = (application as KeioApplication).engine
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -46,10 +47,11 @@ class MainActivity : ComponentActivity() {
           recorder.setBleEnabled(true)
         }
 
-      // Keep the screen on while recording: the MVP only records while the screen is shown.
+      // With the background switch off the MVP keeps the screen on while recording; with the
+      // switch on the session lives in the foreground service and the screen may go off.
       val view = LocalView.current
-      DisposableEffect(state.recording) {
-        view.keepScreenOn = state.recording
+      DisposableEffect(state.recording, state.backgroundEnabled) {
+        view.keepScreenOn = state.recording && !state.backgroundEnabled
         onDispose { view.keepScreenOn = false }
       }
 
@@ -64,6 +66,7 @@ class MainActivity : ComponentActivity() {
             mapTiles = recorder.mapTiles,
             onMapEnabledChange = recorder::setMapEnabled,
             onCsvEnabledChange = recorder::setCsvEnabled,
+            onBackgroundEnabledChange = recorder::setBackgroundEnabled,
             onDeleteAllSessionFiles = recorder::deleteAllSessionFiles,
             onBleEnabledChange = { enabled ->
               val missing =
@@ -79,6 +82,8 @@ class MainActivity : ComponentActivity() {
                   Manifest.permission.ACCESS_FINE_LOCATION,
                   Manifest.permission.ACCESS_COARSE_LOCATION,
                   Manifest.permission.READ_PHONE_STATE,
+                  // Denied or missing on API 26..32 with no harm: the notification is optional.
+                  Manifest.permission.POST_NOTIFICATIONS,
                 )
               )
             },
@@ -96,6 +101,10 @@ class MainActivity : ComponentActivity() {
 
   override fun onStop() {
     super.onStop()
-    if (!isChangingConfigurations) recorder.stop("background")
+    // MVP behavior unless the user switched background recording on: the session keeps running in
+    // the foreground service, so hiding the screen must not stop it.
+    if (!recorder.state.value.backgroundEnabled && !isChangingConfigurations) {
+      recorder.stop("background")
+    }
   }
 }

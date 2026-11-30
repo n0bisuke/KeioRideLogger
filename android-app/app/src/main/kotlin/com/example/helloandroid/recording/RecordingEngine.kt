@@ -2,14 +2,16 @@ package com.example.helloandroid.recording
 
 import android.Manifest
 import android.app.Application
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.location.Location
 import android.net.Uri
 import android.os.Build
 import android.os.Looper
-import androidx.lifecycle.AndroidViewModel
-import androidx.lifecycle.viewModelScope
+import androidx.core.content.ContextCompat
+import com.example.helloandroid.KeioApplication
 import com.example.helloandroid.data.LogEvent
+import com.example.helloandroid.recording.RecordingService.Companion.stopIntent
 import java.io.File
 import java.io.IOException
 import java.time.LocalDateTime
@@ -51,6 +53,8 @@ data class RecorderUiState(
   val eventCount: Long = 0,
   val locationGranted: Boolean = false,
   val phoneStateGranted: Boolean = false,
+  /** Recording continues with the screen off (foreground service) while this is on. */
+  val backgroundEnabled: Boolean = false,
   val sensorAvailable: Map<MotionSensor, Boolean> = emptyMap(),
   val sensors: Map<MotionSensor, SensorReading> = emptyMap(),
   val gpsStatus: String = "未開始",
@@ -85,11 +89,12 @@ data class RecorderUiState(
 )
 
 /**
- * Owns one recording session. Survives configuration changes; the activity stops the session when
- * the screen goes to the background (MVP records only while the screen is shown).
+ * Owns one recording session. Lives for the whole process (held by [KeioApplication]), so a session
+ * survives the activity being torn down. Without the background switch the user gets the MVP
+ * behavior: the caller stops the session when the screen is hidden. With the switch on, the
+ * recording runs inside [RecordingService] and continues after the screen goes off.
  */
-class RecorderViewModel(application: Application) : AndroidViewModel(application) {
-  private val app = application
+class RecordingEngine(private val app: Application) {
   private val _state = MutableStateFlow(RecorderUiState())
   val state: StateFlow<RecorderUiState> = _state.asStateFlow()
 
@@ -101,8 +106,8 @@ class RecorderViewModel(application: Application) : AndroidViewModel(application
   private var startedElapsedNs = 0L
   private var tickerJob: Job? = null
 
-  // Not cancelled by onCleared, so a session stopped during teardown still finishes writing.
-  private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+  // App-scoped lifetime: recording must survive activity teardown, so this scope is never cancelled.
+  private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
   // Latest values written from callback threads, read by the UI ticker.
   @Volatile private var latestSensors: Map<MotionSensor, MotionSample> = emptyMap()
@@ -115,7 +120,7 @@ class RecorderViewModel(application: Application) : AndroidViewModel(application
   // Fed and read on the main thread only (GPS callbacks use the main looper).
   private val speedClassifier = SpeedClassifier()
 
-  // Kept here (not in the composable) so cached tiles survive recomposition and rotation.
+  // Kept here (not in a composable) so cached tiles survive recomposition and rotation.
   val mapTiles = OsmTileLoader(app)
 
   private val ble = BleShareController(app) { status -> _state.update { it.copy(ble = status) } }
@@ -209,9 +214,46 @@ class RecorderViewModel(application: Application) : AndroidViewModel(application
     if (!active) _state.update { it.copy(csvEnabled = enabled) }
   }
 
+  /**
+   * Background recording runs inside [RecordingService]; switching it on mid-session starts the
+   * service right away, and switching it off mid-session stops the service but keeps recording
+   * while the screen stays shown.
+   */
+  fun setBackgroundEnabled(enabled: Boolean) {
+    _state.update { it.copy(backgroundEnabled = enabled) }
+    if (!active) return
+    if (enabled) startForegroundService() else stopForegroundService()
+  }
+
+  private fun startForegroundService() {
+    // The service is of type location: without the while-in-use location permission granted from
+    // the foreground UI, Android throws before the notification even comes up.
+    if (!granted(Manifest.permission.ACCESS_FINE_LOCATION)) {
+      _state.update {
+        it.copy(
+          backgroundEnabled = false,
+          message = "位置情報の許可がないため、バックグラウンド計測にはできません。",
+        )
+      }
+      return
+    }
+    try {
+      ContextCompat.startForegroundService(app, Intent(app, RecordingService::class.java))
+    } catch (e: SecurityException) {
+      _state.update {
+        it.copy(backgroundEnabled = false, message = "バックグラウンド計測を開始できませんでした: ${e.message}")
+      }
+    }
+  }
+
+  private fun stopForegroundService() {
+    // No-op when the service is not running (e.g. the user stopped it from the notification).
+    app.stopService(stopIntent(app))
+  }
+
   /** Re-reads the app-private session CSVs on the IO dispatcher. */
   fun refreshSessionFiles() {
-    ioScope.launch {
+    scope.launch {
       val files = sessionStore.info()
       _state.update { it.copy(sessionFiles = files) }
     }
@@ -227,7 +269,7 @@ class RecorderViewModel(application: Application) : AndroidViewModel(application
       _state.update { it.copy(message = "計測中・書き込み中は削除できません。") }
       return
     }
-    ioScope.launch {
+    scope.launch {
       val result = sessionStore.deleteAll()
       val remaining = sessionStore.info()
       val lastGone = lastFile?.exists() == false
@@ -257,7 +299,7 @@ class RecorderViewModel(application: Application) : AndroidViewModel(application
         return
       }
     // With CSV off nothing is written to disk: no file, no writer, and no stale file to save.
-    writer = file?.let { SessionWriter(it, ioScope) }
+    writer = file?.let { SessionWriter(it, ioScope()) }
     lastFile = file
     active = true
     latestSensors = emptyMap()
@@ -277,6 +319,7 @@ class RecorderViewModel(application: Application) : AndroidViewModel(application
           "note" to
             "sdk=${Build.VERSION.SDK_INT};model=${Build.MODEL};" +
               "location=${current.locationGranted};phone_state=${current.phoneStateGranted};" +
+              "background=${current.backgroundEnabled};" +
               (if (current.probeEnabled) {
                 "probe=${NetworkCollector.PROBE_URL};probe_interval_ms=${NetworkCollector.PROBE_INTERVAL_MS}"
               } else {
@@ -306,12 +349,13 @@ class RecorderViewModel(application: Application) : AndroidViewModel(application
         message = null,
       )
     }
+    if (current.backgroundEnabled) startForegroundService()
     motion.start()
     gps.start(Looper.getMainLooper())
     cell.start()
     network.start(current.probeEnabled)
     if (current.bleEnabled) ble.start()
-    tickerJob = viewModelScope.launch {
+    tickerJob = scope.launch {
       while (isActive) {
         gps.checkStale(Clock.nowElapsedNs())
         publish()
@@ -321,11 +365,15 @@ class RecorderViewModel(application: Application) : AndroidViewModel(application
     }
   }
 
+  // Not cancelled by teardown, so a session stopped during teardown still finishes writing.
+  private fun ioScope() = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
   /** [reason] is recorded in the CSV, e.g. "user" or "background". */
   fun stop(reason: String = "user") {
     if (!active) return
     active = false
     val sessionWriter = writer
+    stopForegroundService()
     // Stop every source and wait for their threads first, so nothing lands after session_stop.
     motion.stop()
     gps.stop()
@@ -352,7 +400,8 @@ class RecorderViewModel(application: Application) : AndroidViewModel(application
       LogEvent(Clock.nowUtcMs(), Clock.nowElapsedNs(), "session_stop", mapOf("note" to reason))
     )
     _state.update { it.copy(recording = false, frozen = true, gpsStatus = "停止", closingCsv = true) }
-    ioScope.launch {
+    // Closing does real disk IO: keep it off the main thread like the writer itself.
+    ioScope().launch {
       sessionWriter.close()
       val error = sessionWriter.error
       _state.update {
@@ -374,7 +423,7 @@ class RecorderViewModel(application: Application) : AndroidViewModel(application
 
   fun saveTo(uri: Uri) {
     val file = lastFile ?: return
-    viewModelScope.launch {
+    scope.launch {
       val result =
         withContext(Dispatchers.IO) {
           try {
@@ -430,12 +479,6 @@ class RecorderViewModel(application: Application) : AndroidViewModel(application
           },
       )
     }
-  }
-
-  override fun onCleared() {
-    mapTiles.shutdown()
-    ble.stop()
-    stop("cleared")
   }
 
   private companion object {

@@ -50,6 +50,7 @@ fun MainScreen(
   onMapEnabledChange: (Boolean) -> Unit = {},
   onBleEnabledChange: (Boolean) -> Unit = {},
   onCsvEnabledChange: (Boolean) -> Unit = {},
+  onBackgroundEnabledChange: (Boolean) -> Unit = {},
   onDeleteAllSessionFiles: () -> Unit = {},
 ) {
   Column(
@@ -59,7 +60,15 @@ fun MainScreen(
   ) {
     Text("Keio Ride Logger", style = MaterialTheme.typography.headlineSmall)
 
-    StatusCard(state, onStart, onStop, onSave, onProbeEnabledChange, onCsvEnabledChange)
+    StatusCard(
+      state,
+      onStart,
+      onStop,
+      onSave,
+      onProbeEnabledChange,
+      onCsvEnabledChange,
+      onBackgroundEnabledChange,
+    )
 
     if (!state.locationGranted || !state.phoneStateGranted) {
       PermissionCard(state, onRequestPermissions)
@@ -94,6 +103,7 @@ private fun StatusCard(
   onSave: () -> Unit,
   onProbeEnabledChange: (Boolean) -> Unit,
   onCsvEnabledChange: (Boolean) -> Unit,
+  onBackgroundEnabledChange: (Boolean) -> Unit,
 ) {
   Card(modifier = Modifier.fillMaxWidth()) {
     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -143,6 +153,17 @@ private fun StatusCard(
           enabled = !state.recording,
         )
         Text("応答時間を計測（10 秒ごとに HTTPS で接続確認）", style = MaterialTheme.typography.bodyMedium)
+      }
+      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Switch(checked = state.backgroundEnabled, onCheckedChange = onBackgroundEnabledChange)
+        Text(
+          if (state.backgroundEnabled) {
+            "バックグラウンド計測 ON：画面を閉じても計測を続けます（通知が表示されます）"
+          } else {
+            "バックグラウンド計測 OFF：画面を表示している間だけ計測します"
+          },
+          style = MaterialTheme.typography.bodyMedium,
+        )
       }
       if (!state.recording && state.savableFileName != null && !state.saved) {
         Text(
