@@ -568,12 +568,31 @@ const KRL = (() => {
     return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), hh, mm) - JST_OFFSET_MS;
   }
 
+  /**
+   * Ground elevation (orthometric) at [km] along the schematic polyline, from
+   * window.KRL_GROUND_PROFILE (assets/ground-profile.js; linear interpolation, clamped at both
+   * ends). Null when there is no profile or [km] is outside it. The frame (海抜) never matches
+   * GPS altitude directly; callers add the profile's geoid offset.
+   */
+  function groundElevationAt(km, profile) {
+    if (!profile || !Array.isArray(profile.points) || profile.points.length < 2) return null;
+    const pts = profile.points;
+    if (km <= pts[0][0]) return pts[0][1];
+    if (km >= pts[pts.length - 1][0]) return pts[pts.length - 1][1];
+    for (let i = 1; i < pts.length; i++) {
+      if (pts[i][0] < km) continue;
+      const [k0, e0] = pts[i - 1], [k1, e1] = pts[i];
+      return e0 + (e1 - e0) * ((km - k0) / (k1 - k0 || 1));
+    }
+    return pts[pts.length - 1][1];
+  }
+
   return {
     GPS_GAP_MS, SIGNAL_GAP_MS, NEAR_MS, KNOWN_EVENTS, BLE, LIVE_MAX_AGE_MS, LIVE_MAX_POINTS, TILE,
     parseCsv, buildCsvSession, emptySession, cellKey, nameFor, cellLabelRaw, cellDiagnosis,
     bleParseFragment, BleReassembler, bleDecode, LiveStore, merc, nearestByTime, jstClock, jstTimeOnDay,
     SPEED_BANDS, SPEED, SPEED_REASONS, SpeedClassifier, speedStateAt, spriteFrame, distanceToPolylineKm,
-    TUNNEL, nearSection, tunnelStateAt, tunnelIntervals, projectToPolyline,
+    TUNNEL, nearSection, tunnelStateAt, tunnelIntervals, projectToPolyline, groundElevationAt,
   };
 })();
 

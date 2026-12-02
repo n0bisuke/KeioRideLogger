@@ -514,3 +514,12 @@
 - 実機（OPPO CPH2309 / Android 12 / API 31）: ユーザーが権限付与・スイッチON・計測開始を操作し「うまくいけた感じがする」と報告。GPS高度含め取得動作を確認済みと回答。
 - **未確認:** 画面消灯中のCSV行数継続（adb サーバ停止のため未実施）。POST_NOTIFICATIONS 拒否時のFGS動作、Android 14+ での FGS type location while-in-use 制約、ColorOS 省電力によるプロセス停止の実挙動。検証にはMac側 `adb devices` の再実行が必要。
 - 変更は未コミット。仕様更新は AGENTS.md 2件と README 2件（いずれもオプトイン方式の記述に変更）。
+
+### 経路沿いの地面標高プロファイル（2026-12-02、Claude Code）
+
+- ユーザー指示: 標高データ源に PLATEAU を検討して可視化できまいか。実測CSVの GPS 高度と地形を比べたい。AskUserQuestion で「経路の地面標高プロファイル追加（推奨）」を選択。
+- データ抽出: 国土地理院 標高タイル（`cyberjapandata.gsi.go.jp/xyz/dem` z14 の `.txt`、海抜 10m 級）から、LT ページの駅間直線ウェイポイント（8 駅）に沿って 150 m 間隔で 277 点を抽出（欠損 0 件）。抽出はコンテナ内の mawk + curl で行い、生成物 `assets/ground-profile.js`（約6.4 KB、`window.KRL_GROUND_PROFILE`）だけをリポジトリに置く。実行時の外部通信はゼロ（CSP 変更なし）。PLATEAU は 3D 都市モデルとして重く CSP と合わないため、本実装では使わず地形の代替として国土地理院DEMを選択（README に記載）。
+- 楕円体高との枠合わせ: 公開実測CSV（`data/iotlt-log-20261031.csv`）の GPS 高度と DEM 海抜の差の平均が +39.3 m（n=1,392、水平 0.5 km 以内・精度 30 m 未満の測位）なので、`geoidApproxM: 39.3` として海抜に加算し、GPS 高度と同じ枠で比較できるようにした。ジオイド差の沿線変化や GPS の垂直誤差（±数〜十数 m）は近似と明記。
+- 表示: `core.js` に `groundElevationAt`（線形補完・両端クランプ）。LT ページの高度グラフに破線（`--ground` 色、dash 既定 [6,4]、目印なし）の地面系列を追加し、GPS 高度が空欄の地下区間にも引く。3D パネルにも破線「地面（概略）」を描き、視界の高さに地面を含める。移動モニター（route なし）には出さない。パネルの説明文・README に近似の説明と出典を追記。
+- テスト（スクラッチパッドの Node v22.12.0 + jsdom 24、新たに再構築。以前の13本は旧コンテナとともに失われた）: `core_ground_test`（補完・クランプ・null）／`dy_ground_test`（LT #debug で破線系列と「地面（概略）」ラベル、監視ページ route なしでは描かない）／`ground_iotlt_test`（実測CSVを #iotlt-log で読み込み、破線 300 超、地面の x が GPS 線と一致）。テストでアプリ未定義変数バグ（chAlt で `profile` を参照）を1件検出・修正。`node --check` 合格。
+- **未確認:** 実ブラウザでの目視（コンテナにブラウザなし）。GeoTIFF 等の他形式や PLATEAU 3D Tiles での本格3D。

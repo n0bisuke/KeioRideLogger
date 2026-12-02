@@ -206,12 +206,12 @@ const KRLApp = (() => {
       <span class="muted" id="t3dStatus"></span>
     </div>
     <canvas id="track3d" class="track3d" tabindex="0" aria-label="GPS 軌跡の 3D 表示。ドラッグまたは矢印キーで回転できます"></canvas>
-    <p class="small muted">CSV の緯度・経度と <code>altitude_m</code>（GPS 高度）だけで軌跡を立体的に描きます。地形・建物・標高データは描かず、外部のデータも取得しません。高さは見やすさのため強調しています（初期値 ×10）。GPS の高さは水平位置より誤差が大きく、測量の標高ではありません。高度が空欄の点は描かず、空欄や 5 秒を超える欠測の前後は線でつなぎません。下の格子は「この区間で最も低い GPS 高度」の平面で、地面ではありません。ドラッグ（またはフォーカスして矢印キー）で回転、点をクリックするとその時刻を選びます。再生位置より後の軌跡は薄く表示します。</p>
+    <p class="small muted">CSV の altitude_m（GPS 高度）だけで軌跡を立体的に描きます。建物・形状データは描かず、外部のデータも取得しません。高さは見やすさのため強調しています（初期値 ×10）。GPS の高さは水平位置より誤差が大きく、測量の標高ではありません。高度が空欄の点は描かず、空欄や 5 秒を超える欠測の前後は線でつなぎません。下の格子は「この区間で最も低い GPS 高度」の平面で、地面ではありません。ルートを持つページでは、破線「地面（概略）」を沿線の地面標高で描きます（国土地理院の標高データから駅間直線の帯で抽出した近似。海抜＋ジオイド差近似のため、駅間の中間点は実線路からずれます）。ドラッグ（またはフォーカスして矢印キー）で回転、点をクリックするとその時刻を選びます。再生位置より後の軌跡は薄く表示します。</p>
   </section>
   <section class="panel altitude-panel" id="altitudePanel" aria-label="GPS 高度">
     <h2>GPS 高度 [m]</h2>
     <canvas id="chAlt" class="chart"></canvas>
-    <p class="small muted">CSV の <code>altitude_m</code>（GPS の測位結果）をそのまま描きます。平滑化・補間はせず、空欄の区間は線でつなぎません。GPS の高さは水平位置より誤差が大きく、地形図や測量の標高ではありません。気圧からは換算しません。CSV に垂直方向の精度はないため、誤差の幅は示していません。○ は再生位置（選択時刻）の値です。</p>
+    <p class="small muted">CSV の <code>altitude_m</code>（GPS の測位結果）をそのまま描きます。平滑化・補間はせず、空欄の区間は線でつなぎません。GPS の高さは水平位置より誤差が大きく、地形図や測量の標高ではありません。気圧からは換算しません。CSV に垂直方向の精度はないため、誤差の幅は示していません。ルートのあるページでは、破線で経路沿いの地面標高（国土地理院の標高データから抽出した概略。海抜にジオイド差の近似を足し、GPS 高度と同じ枠で比較できるようにしています）を重ね、GPS 高度が空欄の区間にも引きます。○ は再生位置（選択時刻）の値です。</p>
   </section>
   <details class="panel sensors" id="sensorsPanel"><summary><h2>補助センサー（加速度・気圧）</h2></summary>
     <p class="small muted" id="sensorNote"></p>
@@ -828,6 +828,30 @@ const KRLApp = (() => {
     else if (kind === "cross") { ctx.lineWidth = 2.5; ctx.beginPath(); ctx.moveTo(x - 5, y - 5); ctx.lineTo(x + 5, y + 5); ctx.moveTo(x + 5, y - 5); ctx.lineTo(x - 5, y + 5); ctx.stroke(); }
   }
   /** series: [{ pts: [{t, v, mark}], color, dashed, gapMs (null = points only) }] */
+  // Ground elevation profile (assets/ground-profile.js): orthometric (海抜) heights along the
+  // schematic polyline. GPS altitude and 海抜 differ by the geoid offset; the offset is baked
+  // here as an approximation calibrated against the public IoTLT ride (mean = +39.3 m).
+  const groundProfile = () => (typeof window !== "undefined" && window.KRL_GROUND_PROFILE) || null;
+  // Ground point under each GPS fix within [maxKm] of the schematic: { t, v } in the GPS
+  // altitude frame (海抜 + geoid approximation). Drawn even where the GPS altitude is blank.
+  function groundSeries(gps) {
+    const empty = { pts: [], color: css("--ground"), noMarks: true, dashed: true };
+    const profile = groundProfile();
+    const waypoints = cfg.route && cfg.route.waypoints;
+    if (!profile || !waypoints) return empty;
+    const geo = profile.geoidApproxM ?? 0;
+    const off = Math.min(2, cfg.route.offRouteKm ?? 2);
+    const pts = [];
+    for (const p of gps) {
+      if (!inWin(p.t)) continue;
+      const pr = K.projectToPolyline(p.lat, p.lon, waypoints);
+      if (pr.distKm > off) continue;
+      const g = K.groundElevationAt(pr.alongKm, profile);
+      if (g === null) continue;
+      pts.push({ t: p.t, v: Math.round((g + geo) * 10) / 10 });
+    }
+    return { ...empty, pts, gapMs: K.GPS_GAP_MS };
+  }
   function chart(id, series, unit, emptyText) {
     const { ctx, w, h } = setupCanvas($(id));
     const s = session();
@@ -921,7 +945,15 @@ const KRLApp = (() => {
       { pts: probes.filter(p => p.status === "ok").map(p => ({ t: p.t, v: p.ms, mark: "dot" })), color: css("--http"), gapMs: null },
       { pts: probes.filter(p => p.status !== "ok").map(p => ({ t: p.t, v: p.ms ?? 0, mark: pm[p.status] || "cross" })), color: css("--bad"), gapMs: null },
     ], "ms", "HTTP 応答時間の記録がありません");
-    chart("chAlt", [{ pts: (s ? s.gps : []).map(p => ({ t: p.t, v: p.alt })), color: css("--gps"), gapMs: K.GPS_GAP_MS, breakOnMissing: true, cursorValue: true }], "m",
+    chart("chAlt", [
+      {
+        pts: (s ? s.gps : []).map(p => ({ t: p.t, v: p.alt })),
+        color: css("--gps"), gapMs: K.GPS_GAP_MS, breakOnMissing: true, cursorValue: true,
+      },
+      // Ground elevation under the route: dashed, drawn wherever the fix is near the schematic
+      // (GPS altitude itself may be blank there: tunnels). Frame: orthometric + geoid offset.
+      ...(groundProfile() ? [groundSeries(s ? s.gps : [])] : []),
+    ], "m",
       st.view === "ble" ? "BLE ライブでは GPS 高度を受信しません（CSV のみ）" : "GPS 高度の値がありません（空欄、または列のない古い CSV）");
     renderLane();
   }
@@ -998,10 +1030,22 @@ const KRLApp = (() => {
     const lat0 = pts.reduce((a, p) => a + p.lat, 0) / pts.length, lon0 = pts.reduce((a, p) => a + p.lon, 0) / pts.length;
     const cos0 = Math.cos(lat0 * k);
     const altMin = Math.min(...pts.map(p => p.alt)), altMax = Math.max(...pts.map(p => p.alt));
-    const local = p => ({ e: (p.lon - lon0) * k * R * cos0, n: (p.lat - lat0) * k * R, u: (p.alt - altMin) * exag });
+    // Ground elevation (assets/ground-profile.js) per fix near the schematic, in raw metres
+    // relative to altMin; null where the fix is off-route or the profile has no value there.
+    const gProfile = groundProfile();
+    const gRaw = gProfile && cfg.route && cfg.route.waypoints
+      ? pts.map(p => {
+          const pr = K.projectToPolyline(p.lat, p.lon, cfg.route.waypoints);
+          if (pr.distKm > Math.min(2, cfg.route.offRouteKm ?? 2)) return null;
+          const g = K.groundElevationAt(pr.alongKm, gProfile);
+          return g === null ? null : g + (gProfile.geoidApproxM ?? 0) - altMin;
+        })
+      : null;
+    const gShift = gRaw && gRaw.some(v => v !== null) ? Math.min(0, ...gRaw.filter(v => v !== null)) : 0;
+    const local = p => ({ e: (p.lon - lon0) * k * R * cos0, n: (p.lat - lat0) * k * R, u: (p.alt - altMin - gShift) * exag });
     const L = pts.map(local);
     const span = Math.max(50, ...L.map(q => Math.abs(q.e)), ...L.map(q => Math.abs(q.n))) * 2;
-    const height = (altMax - altMin) * exag;
+    const height = ((gRaw ? Math.max(altMax - altMin, ...gRaw.filter(v => v !== null)) : altMax - altMin) - gShift) * exag;
     const cy0 = Math.cos(t3d.yaw), sy0 = Math.sin(t3d.yaw), cp = Math.cos(t3d.pitch), sp = Math.sin(t3d.pitch);
     // Fit the rotated bounding box (horizontal square plus the height) into the canvas.
     const scale = Math.min((w - 40) / (span * 1.42), (h - 40) / (span * 1.42 * sp + height * cp + 1e-6));
@@ -1035,6 +1079,25 @@ const KRLApp = (() => {
     // Line breaks: a GPS gap over 5 s, or any blank altitude between two drawn points.
     const idx = new Map(all.map((p, i) => [p, i]));
     const scr = L.map(proj);
+    // Dashed ground line under the track (station-to-station schematic; breaks where off-route).
+    if (gRaw && gRaw.some(v => v !== null)) {
+      ctx.save();
+      ctx.setLineDash([5, 3]); ctx.strokeStyle = css("--ground"); ctx.lineWidth = 1.5; ctx.globalAlpha = 0.9;
+      let pen = false, firstX = null, firstY = null;
+      for (let i = 0; i < pts.length; i++) {
+        if (gRaw[i] === null || !isPast(pts[i].t)) continue;
+        const [x, y] = proj({ ...L[i], u: (gRaw[i] - gShift) * exag });
+        if (!pen) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        pen = true;
+        if (firstX === null) { firstX = x; firstY = y; }
+      }
+      ctx.stroke();
+      if (firstX !== null) {
+        ctx.globalAlpha = 1; ctx.setLineDash([]); ctx.fillStyle = css("--ground"); ctx.font = "10px system-ui";
+        ctx.fillText("地面（概略）", Math.max(8, firstX + 6), Math.max(12, firstY - 4));
+      }
+      ctx.restore();
+    }
     ctx.lineCap = "round"; ctx.lineJoin = "round";
     for (let i = 1; i < pts.length; i++) {
       const a = pts[i - 1], b = pts[i];

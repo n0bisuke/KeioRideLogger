@@ -4,6 +4,7 @@
   --canvas: #0a0f14;
   --gps: #4dd0e1; --rsrp: #5fd38d; --rsrq: #c39bff; --snr: #f2c94c; --http: #4fb3ff;
   --change: #ffb347; --serving: #5fd38d; --bad: #ff6b6b; --warn: #f2c94c; --plan: #b0bec5; --memo: #ff8ad8;
+  --ground: #8d9aa8; /* ground elevation line (GSI DEM profile) */
   --shade: rgba(13, 18, 24, .5); --overlay: rgba(13, 18, 24, .85); --overlay-soft: rgba(21, 28, 36, .55); --near: #b39ddb;
   color-scheme: dark;
 }
@@ -13,6 +14,7 @@
   --canvas: #f8fafc;
   --gps: #00838f; --rsrp: #2e7d32; --rsrq: #6a3fbf; --snr: #9a6b00; --http: #1565c0;
   --change: #c75f00; --serving: #2e7d32; --bad: #c62828; --warn: #9a6b00; --plan: #546e7a; --memo: #ad1457;
+  --ground: #78868f;
   --shade: rgba(243, 246, 249, .65); --overlay: rgba(255, 255, 255, .92); --overlay-soft: rgba(255, 255, 255, .7); --near: #5e35b1;
   color-scheme: light;
 }
